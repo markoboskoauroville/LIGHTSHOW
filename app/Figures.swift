@@ -208,7 +208,8 @@ enum Figures {
         switch n {
         case 0:   // chase round both pad grids
             let step = Int(t / 0.09)
-            let ring = Array(A[0..<4]) + Array(B[0..<4]) + Array(B[4..<8].reversed()) + Array(A[4..<8].reversed())
+            var ring: [String] = Array(A[0..<4])
+            ring += Array(B[0..<4]); ring += Array(B[4..<8].reversed()); ring += Array(A[4..<8].reversed())
             let i = step % ring.count
             leds = [ring[i], ring[(i + 1) % ring.count], "neural logo"]
             let per = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4]
@@ -229,7 +230,9 @@ enum Figures {
             for i in 0..<16 where Hash.h(step * 16 + i + 7) < 0.33 { lit(i, Hash.h(step * 16 + i + 99)) }
         case 3:   // columns sweep left to right across both decks
             let step = Int(t / 0.08)
-            let cols: [[String]] = (0..<4).map { [A[$0], A[$0 + 4]] } + (0..<4).map { [B[$0], B[$0 + 4]] }
+            var cols: [[String]] = []
+            for k in 0..<4 { cols.append([A[k], A[k + 4]]) }
+            for k in 0..<4 { cols.append([B[k], B[k + 4]]) }
             var c = step % 16; c = c < 8 ? c : 15 - c
             leds = Set(cols[c]).union([c < 4 ? "phones 1" : "phones 2"])
             let e = c / 2
