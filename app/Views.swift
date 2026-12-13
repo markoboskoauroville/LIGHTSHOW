@@ -160,6 +160,10 @@ struct Row: View {
                 .controlSize(.small)
             }
             Spacer(minLength: 4)
+            Menu {
+                ForEach(PulsePreset.all, id: \.name) { p in Button(p.name) { it.pulse = p.depth; it.pulseHz = p.hz } }
+            } label: { Text(PulsePreset.name(it)).font(.system(size: 10, weight: .bold)) }
+            .menuStyle(.borderlessButton).frame(width: 92).help("PULSE: the light swells and fades on this figure")
             Stepper(value: $it.seconds, in: 0...600, step: it.seconds < 10 ? 1 : 5) {
                 Text(it.seconds == 0 ? "ONCE" : "\(Int(it.seconds)) s").font(.system(size: 11, design: .monospaced)).frame(width: 44, alignment: .trailing)
             }
@@ -174,6 +178,18 @@ struct Row: View {
             Button("Duplicate") { show.duplicate(it.id) }
             Button("Remove from the playlist") { show.remove(it.id) }
         }
+    }
+}
+
+/// v4: the pulse choices of a playlist row (the Playground has sliders).
+struct PulsePreset {
+    let name: String, depth: Double?, hz: Double?
+    static let all = [PulsePreset(name: "STEADY", depth: nil, hz: nil), PulsePreset(name: "PULSE GENTLE", depth: 0.35, hz: 0.3),
+                      PulsePreset(name: "PULSE BREATH", depth: 0.65, hz: 0.25), PulsePreset(name: "PULSE DEEP", depth: 0.95, hz: 0.5),
+                      PulsePreset(name: "PULSE FAST", depth: 0.7, hz: 1.6)]
+    static func name(_ it: Item) -> String {
+        guard let d = it.pulse, d > 0.01 else { return "STEADY" }
+        return all.first { $0.depth == d && $0.hz == it.pulseHz }?.name ?? "PULSE"
     }
 }
 
@@ -207,7 +223,20 @@ struct SidePanel: View {
                             .pickerStyle(.segmented).labelsHidden()
                     }
                 }
-                Block("E16 LIGHT") {
+                Block("HERCULES LIGHT") {
+                    Toggle(isOn: $show.hercLevels) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Brightness by velocity").font(.system(size: 13, weight: .semibold))
+                            Text("Pads at levels instead of on / off, if they take them").font(.system(size: 10)).foregroundColor(K.dim)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    HStack {
+                        Button(show.probing ? "PROBING…" : "PROBE LEVELS") { show.probeHerc() }.controlSize(.small).disabled(show.probing)
+                        Text("Pads at 4, 16, 40, 80, 127: brighter each second = levels work").font(.system(size: 10)).foregroundColor(K.dim)
+                    }
+                }
+                Block("MASTER BRIGHTNESS") {
                     HStack {
                         Image(systemName: "sun.min").foregroundColor(K.dim)
                         Slider(value: $show.brightness, in: 0.02...1)

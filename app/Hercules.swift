@@ -35,8 +35,8 @@ final class HercPort {
     private var client = MIDIClientRef()
     private var out = MIDIPortRef()
     private(set) var destination: MIDIEndpointRef = 0
-    /// what each LED was last told (nil: unknown)
-    private var state: [String: Bool] = [:]
+    /// what each LED was last told: its velocity (nil: unknown)
+    private var state: [String: UInt8] = [:]
 
     static func endpoint() -> MIDIEndpointRef? {
         for i in 0..<MIDIGetNumberOfDestinations() {
@@ -66,17 +66,25 @@ final class HercPort {
         }
     }
 
-    /// Lights exactly these LEDs; only the changes go out, unless `full` (every LED told again).
+    /// Lights exactly these LEDs (velocity 127); only the changes go out, unless `full` (every LED told again).
     @discardableResult
     func show(_ on: Set<String>, full: Bool = false) -> (on: [String], off: [String]) {
+        var levels: [String: UInt8] = [:]
+        for n in on { levels[n] = 127 }
+        return show(levels: levels, full: full)
+    }
+
+    /// v4: every LED at its velocity (0 dark, 1...127: the level, for pads that take levels).
+    @discardableResult
+    func show(levels: [String: UInt8], full: Bool = false) -> (on: [String], off: [String]) {
         var msgs: [[UInt8]] = [], wentOn: [String] = [], wentOff: [String] = []
         for name in HercMap.names {
-            let want = on.contains(name)
+            let want = min(127, levels[name] ?? 0)
             if !full, state[name] == want { continue }
             guard let addr = HercMap.led[name] else { continue }
-            msgs.append([addr.0, addr.1, want ? 127 : 0])
+            msgs.append([addr.0, addr.1, want])
+            if want > 0, (state[name] ?? 0) == 0 { wentOn.append(name) } else if want == 0 { wentOff.append(name) }
             state[name] = want
-            if want { wentOn.append(name) } else { wentOff.append(name) }
         }
         send(msgs)
         return (wentOn, wentOff)

@@ -141,6 +141,56 @@ enum OLED {
         return out
     }
 
+    /// The whole screen lit (true) or dark.
+    static func full(_ on: Bool) -> [UInt8] { Array(repeating: on ? 0xFF : 0, count: 1024) }
+
+    /// A sky of stars twinkling and drifting (LightShow's own star screen: OXI's Remote Mode cannot start the E16's saver).
+    static func stars(_ t: Double) -> [UInt8] {
+        draw { ctx, _, _ in
+            ctx.setFillColor(gray: 1, alpha: 1)
+            for i in 0..<80 {
+                var x = (Hash.h(i) * 128 - t * (1.5 + Hash.h(i + 5) * 5)).truncatingRemainder(dividingBy: 128)
+                if x < 0 { x += 128 }
+                let y = Hash.h(i + 300) * 64
+                let tw = 0.5 + 0.5 * sin(t * (1 + Hash.h(i + 9) * 3) + Double(i))
+                guard tw > 0.3 else { continue }
+                let s: CGFloat = Hash.h(i + 77) > 0.85 && tw > 0.8 ? 2 : 1
+                ctx.fill(CGRect(x: CGFloat(x), y: CGFloat(y), width: s, height: s))
+            }
+        }
+    }
+
+    /// Flying through stars at the speed of light: streaks from the middle outwards.
+    static func warp(_ t: Double, speed: Double) -> [UInt8] {
+        draw { ctx, _, _ in
+            ctx.setStrokeColor(gray: 1, alpha: 1); ctx.setLineWidth(1)
+            for i in 0..<70 {
+                let sx = (Hash.h(i) - 0.5) * 2, sy = (Hash.h(i + 100) - 0.5) * 2
+                let z = max(0.04, 1 - (t * speed * 0.06 + Hash.h(i + 200)).truncatingRemainder(dividingBy: 1))
+                let z2 = min(1, z + 0.015 * speed)
+                ctx.move(to: CGPoint(x: 64 + sx * 32 / z2, y: 32 + sy * 16 / z2))
+                ctx.addLine(to: CGPoint(x: 64 + sx * 32 / z, y: 32 + sy * 16 / z))
+            }
+            ctx.strokePath()
+        }
+    }
+
+    /// The sun coming up over the horizon (p 0...1).
+    static func sunrise(_ p: Double) -> [UInt8] {
+        draw { ctx, w, _ in
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 12, width: w, height: 1))
+            let r: CGFloat = 16, cy = CGFloat(-6 + p * 40)
+            ctx.saveGState(); ctx.clip(to: CGRect(x: 0, y: 13, width: w, height: 51))
+            ctx.fillEllipse(in: CGRect(x: 64 - r, y: cy - r, width: 2 * r, height: 2 * r))
+            ctx.restoreGState()
+            if p > 0.4 { for k in 0..<8 {
+                let a = Double(k) * Double.pi / 7
+                ctx.move(to: CGPoint(x: 64 + cos(a) * 22, y: Double(cy) + sin(a) * 22)); ctx.addLine(to: CGPoint(x: 64 + cos(a) * 30, y: Double(cy) + sin(a) * 30))
+            }; ctx.setStrokeColor(gray: 1, alpha: 1); ctx.strokePath() }
+        }
+    }
+
     /// A word or a name, as large as it fits, centred.
     static func title(_ text: String, _ sub: String = "") -> [UInt8] {
         draw { _, w, h in

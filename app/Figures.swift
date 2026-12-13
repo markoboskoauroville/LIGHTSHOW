@@ -8,7 +8,7 @@
 import Foundation
 
 enum Kind {
-    case present, icon(Icon), alphabet, text, herc(Int), element(Int)
+    case present, icon(Icon), alphabet, text, herc(Int), element(Int), light(Int)
 }
 
 struct Figure: Identifiable {
@@ -17,7 +17,7 @@ struct Figure: Identifiable {
     var takesTrans: Bool { switch kind { case .icon, .alphabet: return true; default: return false } }
     /// seconds a new playlist item gets; 0 = once through (its natural length)
     var defaultSeconds: Double {
-        switch kind { case .present: return 30; case .herc, .element: return 12; default: return 0 }
+        switch kind { case .present: return 30; case .herc, .element, .light: return 12; default: return 0 }
     }
 }
 
@@ -41,6 +41,7 @@ enum Figures {
         ]
         for (i, n) in elementNames.enumerated() { f.append(Figure(key: "element-\(n.lowercased())", name: n, group: "ELEMENTS", kind: .element(i))) }
         for (i, n) in hercNames.enumerated() { f.append(Figure(key: "herc-\(i + 1)", name: n, group: "HERCULES SCENES", kind: .herc(i))) }
+        for (i, n) in lightNames.enumerated() { f.append(Figure(key: "light-" + n.lowercased().replacingOccurrences(of: " ", with: "-"), name: n, group: "LIGHT AND SPACE", kind: .light(i))) }
         f.append(Figure(key: "present", name: "PRESENT THE OXI", group: "E16 SHOW", kind: .present))
         for ic in Icons.art { f.append(Figure(key: "art-" + ic.name.lowercased().replacingOccurrences(of: " ", with: "-"), name: ic.name, group: "ASCII ART", kind: .icon(ic))) }
         for ic in Icons.pictures { f.append(Figure(key: "picture-" + ic.name.lowercased().replacingOccurrences(of: " ", with: "-"), name: ic.name, group: "E16 PICTURES", kind: .icon(ic))) }
@@ -76,7 +77,7 @@ enum Figures {
             return (0..<alphabet.count).reduce(0.0) { $0 + trans.resolved(seed + $1).cycle(st, hold: hold) }
         case .text: return Double(strip(st.text, gap: 1, vertical: st.dir.vertical).len + extent(st)) / max(0.5, st.speed)
         case .present: return Double(Present.pictures.count) * (Present.change + Present.hold)
-        case .herc, .element: return 12
+        case .herc, .element, .light: return 12
         }
     }
 
@@ -117,6 +118,8 @@ enum Figures {
             let name = hercNames[n]
             out.oledKey = "herc\(n)"
             out.oled = { OLED.title(name, "HERCULES SCENE") }
+        case .light(let n):
+            light(n, t: t, st: st, into: &out)
         case .element(let n):
             element(n, t: t, st: st, into: &out.canvas)
             let name = elementNames[n], sub = elementSubs[n]
@@ -246,6 +249,137 @@ enum Figures {
         }
         out.hercLeds = leds
         out.e16Rings = rings
+    }
+
+    // MARK: light and space (Marko, 13.12.2026: "add pulsations with levels of light ... blinking of the LCD matrix display ...
+    // stars on the encoders and also star kind of flying speed of light through the universe ... imagination to the max")
+
+    static let lightNames = ["PULSE", "HEARTBEAT", "WAVE OF LIGHT", "STROBE", "DISPLAY BLINK", "STARFIELD", "HYPERSPACE",
+                             "AURORA", "RAIN OF SPARKS", "COMET", "GALAXY SPIN", "FIREFLIES", "SUNRISE"]
+
+    /// A point on the way the show runs (dir): a = distance along it (grows with the movement), l = the lane across it.
+    static func cell(_ a: Int, _ l: Int, _ st: Stage) -> (Int, Int) {
+        switch st.dir {
+        case .right: return (a, l)
+        case .left: return (st.width - 1 - a, l)
+        case .down: return (l, a)
+        case .up: return (l, st.height - 1 - a)
+        }
+    }
+
+    static func light(_ n: Int, t: Double, st: Stage, into out: inout Output) {
+        let W = st.width, H = st.height
+        let len = st.dir.vertical ? H : W, lanes = st.dir.vertical ? W : H
+        let name = lightNames[n]
+        out.oledKey = "light\(n)"
+        out.oled = { OLED.title(name) }
+        switch n {
+        case 0:   // PULSE: everything swells and fades together, the colour turning slowly
+            let v = 0.06 + 0.94 * pow(0.5 - 0.5 * cos(t * 2 * Double.pi / 3.2), 1.6)
+            for y in 0..<H { for x in 0..<W { out.canvas.add(x, y, Px.hue(t * 0.02 + 0.55 + Double(x + y) * 0.01).scaled(v)) } }
+        case 1:   // HEARTBEAT: lub-dub, 66 a minute, red
+            let p = t.truncatingRemainder(dividingBy: 60.0 / 66) / (60.0 / 66)
+            let e = exp(-pow(p / 0.07, 2)) + 0.75 * exp(-pow((p - 0.22) / 0.07, 2)) + exp(-pow((p - 1) / 0.07, 2))
+            let v = 0.05 + 0.95 * min(1, e)
+            for y in 0..<H { for x in 0..<W { out.canvas.add(x, y, Px(r: 1, g: 0.02, b: 0.06).scaled(v)) } }
+            out.oledKey = "heart\(v > 0.5)"
+            let big = v > 0.5
+            out.oled = { OLED.title(big ? "♥" : "♡", "HEARTBEAT") }
+        case 2:   // WAVE OF LIGHT: a crest of brightness running across the whole canvas the way of the show
+            for a in 0..<len { for l in 0..<lanes {
+                let v = pow(0.5 + 0.5 * sin(Double(a) * 0.9 - t * 4), 3)
+                let (x, y) = cell(a, l, st)
+                out.canvas.add(x, y, Px.hue(0.5 + Double(a) * 0.03 + t * 0.01).scaled(v))
+            } }
+        case 3:   // STROBE: white flashes, 2.5 a second (photosensitivity: never more than 3 a second)
+            let on = t.truncatingRemainder(dividingBy: 0.4) < 0.07
+            if on { for y in 0..<H { for x in 0..<W { out.canvas.add(x, y, Px(r: 1, g: 1, b: 1)) } } }
+            out.oledKey = "strobe\(on)"
+            out.oled = { OLED.full(on) }
+        case 4:   // DISPLAY BLINK: the E16's screen all lit and dark, once a second; the lights with it
+            let on = t.truncatingRemainder(dividingBy: 1.0) < 0.5
+            for y in 0..<H { for x in 0..<W { out.canvas.add(x, y, on ? Px(r: 0.9, g: 0.95, b: 1) : Px(r: 0, g: 0.02, b: 0.08)) } }
+            out.oledKey = "blink\(on)"
+            out.oled = { OLED.full(on) }
+        case 5:   // STARFIELD: stars on the rings and pads twinkling, drifting slowly; the screen a sky of stars
+            for y in 0..<H { for x in 0..<W {
+                let i = y * W + x
+                let tw = pow(max(0, sin(t * (0.5 + Hash.h(i) * 1.2) + Hash.h(i + 99) * 6.28)), 8)
+                out.canvas.add(x, y, (Hash.h(i + 3) < 0.7 ? Px(r: 1, g: 1, b: 1) : Px(r: 0.6, g: 0.7, b: 1)).scaled(tw))
+            } }
+            out.oledKey = "stars\(Int(t * 10))"
+            out.oled = { OLED.stars(t) }
+        case 6:   // HYPERSPACE: stars streaking past, faster and faster, across the Hercules and on into the E16
+            let speed = 3 + min(30, t * t * 0.5)
+            for k in 0..<max(3, lanes * 2) {
+                let lane = Int(Hash.h(k * 17) * Double(lanes)) % max(1, lanes)
+                let pos = t * speed * (0.7 + 0.6 * Hash.h(k + 40)) + Hash.h(k + 90) * Double(len + 8)
+                let a0 = Int(floor(pos.truncatingRemainder(dividingBy: Double(len + 8)))) - 4
+                let tail = 1 + Int(speed / 7)
+                for k2 in 0...tail {
+                    let (x, y) = cell(a0 - k2, lane, st)
+                    let v = k2 == 0 ? 1 : 0.6 / Double(k2)
+                    out.canvas.add(x, y, Px(r: 0.75, g: 0.85, b: 1).scaled(v))
+                }
+            }
+            out.oledKey = "warp\(Int(t * 12))"
+            out.oled = { OLED.warp(t, speed: speed) }
+        case 7:   // AURORA: slow curtains of green, cyan and violet
+            for y in 0..<H { for x in 0..<W {
+                let v = 0.5 + 0.5 * sin(Double(x) * 0.6 + t * 1.1 + sin(Double(y) * 0.8 + t * 0.7) * 1.5)
+                let h = 0.33 + 0.25 * (0.5 + 0.5 * sin(t * 0.3 + Double(x) * 0.2))
+                out.canvas.add(x, y, Px.hue(h).scaled(0.1 + 0.9 * v * v))
+            } }
+        case 8:   // RAIN OF SPARKS: orange and gold sparks falling the way of the show, glowing out
+            for l in 0..<lanes {
+                let sp = 4 + 4 * Hash.h(l + 7), ph = Hash.h(l + 70) * 10
+                let head = (t * sp + ph).truncatingRemainder(dividingBy: Double(len + 4)) - 1
+                for a in 0..<len {
+                    let d = head - Double(a)
+                    guard d >= 0, d < 3 else { continue }
+                    let (x, y) = cell(a, l, st)
+                    out.canvas.add(x, y, (d < 1 ? Px(r: 1, g: 0.85, b: 0.3) : Px(r: 1, g: 0.3, b: 0)).scaled(d < 1 ? 1 : 0.5 / d))
+                }
+            }
+        case 9:   // COMET: a white head with a cyan tail, swinging across the canvas
+            let pos = (t * 5).truncatingRemainder(dividingBy: Double(len + 8)) - 4
+            for k in 0..<6 {
+                let a = pos - Double(k) * 0.8
+                let l = Double(lanes - 1) / 2 + Double(lanes - 1) / 2 * sin(a * 0.5 + t)
+                let (x, y) = cell(Int(floor(a)), Int(l.rounded()), st)
+                out.canvas.add(x, y, (k == 0 ? Px(r: 1, g: 1, b: 1) : Px(r: 0.2, g: 0.8, b: 1)).scaled(k == 0 ? 1 : 0.7 / Double(k)))
+            }
+        case 10:  // GALAXY SPIN: in every device two spiral arms turning round a bright core
+            for r in st.rects {
+                let cx = Double(r.w - 1) / 2, cy = Double(r.h - 1) / 2, maxR = max(cx, cy) + 0.5
+                for ly in 0..<r.h { for lx in 0..<r.w {
+                    let dx = Double(lx) - cx, dy = Double(ly) - cy
+                    let rr = sqrt(dx * dx + dy * dy), ang = atan2(dy, dx)
+                    let arm = pow(0.5 + 0.5 * cos(2 * (ang - t * 1.4) - rr * 1.6), 2)
+                    let v = min(1, arm * (1 - rr / maxR * 0.4) + max(0, 0.8 - rr) )
+                    let col = rr < 0.9 ? Px(r: 1, g: 0.9, b: 1) : Px(r: 0.55, g: 0.2, b: 1)
+                    out.canvas.add(r.x + lx, r.y + ly, col.scaled(v))
+                } }
+            }
+        case 11:  // FIREFLIES: a few soft yellow-green lights coming and going
+            for k in 0..<max(4, W * H / 6) {
+                let period = 2.5 + Hash.h(k + 5) * 2
+                let cyc = Int((t + Hash.h(k) * period) / period)
+                let p = ((t + Hash.h(k) * period).truncatingRemainder(dividingBy: period)) / period
+                let x = Int(Hash.h(k * 31 + cyc * 7) * Double(W)) % W, y = Int(Hash.h(k * 13 + cyc * 11) * Double(H)) % H
+                out.canvas.add(x, y, Px(r: 0.75, g: 1, b: 0.12).scaled(pow(sin(Double.pi * p), 2)))
+            }
+        default:  // SUNRISE: the night red at the bottom, then orange, gold, and a full bright day over twelve seconds
+            let p = min(1, t / 12)
+            for y in 0..<H { for x in 0..<W {
+                let h = Double(H - 1 - y) / Double(max(1, H - 1))          // 0 at the bottom
+                let v = max(0, min(1, p * 1.7 - h * 0.7))
+                let col = p < 0.35 ? Px(r: 0.8, g: 0.05, b: 0.02) : (p < 0.7 ? Px(r: 1, g: 0.4, b: 0.05) : Px(r: 1, g: 0.85, b: 0.5))
+                out.canvas.add(x, y, col.scaled(v))
+            } }
+            out.oledKey = "sun\(Int(p * 20))"
+            out.oled = { OLED.sunrise(p) }
+        }
     }
 
     // MARK: the five elements (Marko, 13.12.2026: "Falling rain, that's water. Fire is burning fire. Earth is rotating earth.")

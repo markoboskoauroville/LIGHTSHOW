@@ -28,6 +28,9 @@ struct Item: Codable, Identifiable, Equatable {
     var dir: Dir? = nil
     var bright: Double? = nil
     var speedK: Double? = nil
+    /// v4 PULSE on any figure: how deep the light swells and fades (0...1) and how fast (times a second)
+    var pulse: Double? = nil
+    var pulseHz: Double? = nil
     var seed: Int { id.uuidString.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFFFF } }
     var figure: Figure? { Figures.byKey[fig] }
     var name: String { figure?.name ?? fig }
@@ -52,6 +55,9 @@ final class Show: ObservableObject {
     @Published var dir: Dir = .left { didSet { d.set(dir.rawValue, forKey: "dir") } }
     @Published var folded = false { didSet { d.set(folded, forKey: "folded") } }
     @Published var brightness = 1.0 { didSet { d.set(brightness, forKey: "brightness") } }
+    /// v4: the Hercules pads at levels (velocity 1...127) instead of on / off, if they take them (PROBE LEVELS shows it)
+    @Published var hercLevels = false { didSet { d.set(hercLevels, forKey: "hercLevels") } }
+    @Published var probing = false
 
     // MARK: state
     @Published var playing = false
@@ -107,6 +113,7 @@ final class Show: ObservableObject {
         if let s = d.string(forKey: "dir"), let v = Dir(rawValue: s) { dir = v }
         folded = d.bool(forKey: "folded")
         if let b = d.object(forKey: "brightness") as? Double { brightness = b }
+        hercLevels = d.bool(forKey: "hercLevels")
         try? FileManager.default.createDirectory(at: Show.dir, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: Show.file), let list = try? JSONDecoder().decode([Item].self, from: data), !list.isEmpty {
             items = list.filter { Figures.byKey[$0.fig] != nil }
@@ -276,7 +283,7 @@ final class Show: ObservableObject {
             guard let g = graphs.first(where: { $0.id == r.g }), let n = g.node(r.node) else { return nil }
             let w = r.via.flatMap { v in g.wires.first { $0.id == v } }
             return Item(id: n.id, fig: n.fig, on: true, seconds: n.seconds, e16: n.e16, herc: n.herc, trans: w?.trans ?? .random, hold: n.hold,
-                        text: n.text, dir: n.dir, bright: n.brightness, speedK: w?.speed)
+                        text: n.text, dir: n.dir, bright: n.brightness, speedK: w?.speed, pulse: n.pulse, pulseHz: n.pulseHz)
         }
         guard !order.isEmpty else { return nil }
         let id = order[pos % order.count]
@@ -351,6 +358,19 @@ final class Show: ObservableObject {
             }
         }
 
+        // v4 PULSE: the item's light swells and fades (a dimmed canvas; the devices' own shows dimmed or, on the Hercules, blinking)
+        let depth = max(0, min(1, it.pulse ?? 0))
+        let pf = depth > 0 ? 1 - depth * (0.5 - 0.5 * cos(2 * Double.pi * (it.pulseHz ?? 0.5) * t)) : 1
+        if pf < 0.999 {
+            for dv in Array(outs.keys) {
+                guard var o = outs[dv] else { continue }
+                o.canvas.px = o.canvas.px.map { $0.scaled(pf) }
+                if let r = o.e16Rings { o.e16Rings = r.map { Ring(r: Int(Double($0.r) * pf), g: Int(Double($0.g) * pf), b: Int(Double($0.b) * pf), amount: $0.amount) } }
+                if o.hercLeds != nil, pf < 0.35 { o.hercLeds = [] }
+                outs[dv] = o
+            }
+        }
+
         // the E16
         if let p = e16, e16Ready {
             var rings = Array(repeating: Ring(r: 0, g: 0, b: 0, amount: 0), count: 16)
@@ -384,19 +404,26 @@ final class Show: ObservableObject {
         }
 
         // the Hercules
-        if let h = herc {
+        if let h = herc, !probing {
             var on = Set<String>()
+            var levels: [String: UInt8] = [:]
+            let master = max(0.02, min(1, brightness * (it.bright ?? 1)))
             if let o = outs[.herc], let st = stages[.herc], let r = st.rects.first(where: { $0.dev == .herc }) {
-                if let own = o.hercLeds { on = own } else {
+                if let own = o.hercLeds { on = own; for n in own { levels[n] = UInt8(max(1, 127 * master)) } } else {
                     for row in 0..<r.h { for col in 0..<r.w {
-                        if o.canvas[r.x + col, r.y + row].level > 0.3, let name = HercMap.pad(col: col, row: row, folded: folded) { on.insert(name) }
+                        let lv = o.canvas[r.x + col, r.y + row].level
+                        guard let name = HercMap.pad(col: col, row: row, folded: folded) else { continue }
+                        if hercLevels {
+                            if lv > 0.04 { on.insert(name); levels[name] = UInt8(max(1, min(127, lv * 127 * master))) }
+                        } else if lv > 0.3 { on.insert(name); levels[name] = 127 }
                     } }
-                    if !on.isEmpty { on.insert("neural logo") }
+                    if !on.isEmpty { on.insert("neural logo"); levels["neural logo"] = 127 }
                 }
             }
+            if !hercLevels { for k in levels.keys { levels[k] = 127 } }
             let full = Date().timeIntervalSince(lastHercFull) > 3
             if full { lastHercFull = Date() }
-            let ch = h.show(on, full: full)
+            let ch = h.show(levels: levels, full: full)
             if tickN % 25 == 0 || (!ch.on.isEmpty && tickN % 5 == 0) { Show.note("HERCULES lit: \(on.sorted().joined(separator: ", "))") }
             if tickN % 3 == 0 { previewHerc = on }
         }
@@ -412,6 +439,26 @@ final class Show: ObservableObject {
     func remove(_ id: UUID) { items.removeAll { $0.id == id } }
     func add(_ f: Figure) { items.append(Show.item(f)) }
     func checkAll(_ on: Bool) { for i in items.indices { items[i].on = on } }
+
+    /// v4 PROBE LEVELS: every pad at velocity 4, 16, 40, 80, 127, a second each, then dark: brighter each step means the
+    /// pads take levels (then switch "Brightness by velocity" on); the same light each step means on / off only.
+    func probeHerc() {
+        guard !probing else { return }
+        let h = herc ?? HercPort()
+        guard let h else { status = "The Hercules is not connected"; return }
+        probing = true
+        let steps: [UInt8] = [4, 16, 40, 80, 127, 0]
+        for (k, v) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 1.0) {
+                var lv: [String: UInt8] = [:]
+                for n in HercMap.A + HercMap.B { lv[n] = v }
+                h.show(levels: lv, full: true)
+                self.status = v > 0 ? "PROBE: pads at velocity \(v)" : "PROBE done"
+                Show.note("PROBE pads velocity \(v)")
+                if k == steps.count - 1 { self.probing = false }
+            }
+        }
+    }
 
     // MARK: v2 graphs
 

@@ -19,6 +19,10 @@ struct Node: Codable, Identifiable, Equatable {
     var text: String? = nil
     var dir: Dir? = nil
     var brightness: Double = 1
+    var pulse: Double? = nil       // v4: nil / 0 = steady (optional: shows saved by v2-v3 still load)
+    var pulseHz: Double? = nil
+    var pulseDepth: Double { get { pulse ?? 0 } set { pulse = newValue } }
+    var pulseSpeed: Double { get { pulseHz ?? 0.5 } set { pulseHz = newValue } }
     var e16 = true
     var herc = true
     var figure: Figure? { Figures.byKey[fig] }
@@ -446,6 +450,7 @@ struct NodeBox: View {
         if let t = n.text, n.fig == "text" { parts.append("\"\(t.prefix(12))\"") }
         if let d = n.dir { parts.append(d.rawValue.lowercased()) }
         if n.brightness < 0.99 { parts.append("\(Int(n.brightness * 100)) %") }
+        if n.pulseDepth > 0.01 { parts.append("pulse") }
         if !n.e16 { parts.append("no E16") }
         if !n.herc { parts.append("no Hercules") }
         return parts.joined(separator: " · ")
@@ -532,6 +537,18 @@ struct PGInspector: View {
             Text("BRIGHTNESS").font(.system(size: 10, weight: .bold)).foregroundColor(K.dim)
             Slider(value: nb(n, \.brightness), in: 0.05...1)
             Text("\(Int(n.brightness * 100)) %").font(.system(size: 10, design: .monospaced)).frame(width: 36)
+        }
+        HStack {
+            Text("PULSE").font(.system(size: 10, weight: .bold)).foregroundColor(K.dim)
+            Slider(value: nb(n, \.pulseDepth), in: 0...1)
+            Text(n.pulseDepth < 0.01 ? "off" : "\(Int(n.pulseDepth * 100)) %").font(.system(size: 10, design: .monospaced)).frame(width: 36)
+        }
+        if n.pulseDepth > 0.01 {
+            HStack {
+                Text("PULSE SPEED").font(.system(size: 10, weight: .bold)).foregroundColor(K.dim)
+                Slider(value: nb(n, \.pulseSpeed), in: 0.1...3)
+                Text("\(String(format: "%.1f", n.pulseSpeed))/s").font(.system(size: 10, design: .monospaced)).frame(width: 36)
+            }
         }
         HStack(spacing: 14) {
             Toggle("E16", isOn: nb(n, \.e16)).toggleStyle(.checkbox)
