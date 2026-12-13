@@ -52,7 +52,8 @@ final class Show: ObservableObject {
     @Published var playing = false
     @Published var nowName = ""
     @Published var nowID: UUID?
-    @Published var nowT = 0.0, nowLen = 0.0
+    @Published var nowT = 0.0
+    @Published var nowLen = 0.0
     @Published var e16Connected = false
     @Published var hercConnected = false
     @Published var e16Holder = ""                  // what was asked of the other E16 drivers
