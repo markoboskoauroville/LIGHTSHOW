@@ -171,6 +171,9 @@ enum Trans: String, Codable, CaseIterable, Identifiable {
          zoomInOut = "ZOOM IN / OUT", rotate = "ROTATE IN / OUT"
     var id: String { rawValue }
     static let real: [Trans] = [.scroll, .pop, .zoomThrough, .zoomInOut, .rotate]
+    var short: String {
+        switch self { case .random: return "RANDOM"; case .scroll: return "SCROLL"; case .pop: return "POP"; case .zoomThrough: return "SCALE MORE"; case .zoomInOut: return "ZOOM"; case .rotate: return "ROTATE" }
+    }
     func resolved(_ seed: Int) -> Trans { self == .random ? Trans.real[Int(Hash.h(seed) * 997) % Trans.real.count] : self }
     func inTime(_ st: Stage) -> Double {
         switch self { case .scroll: return st.travel / max(0.5, st.speed); case .pop: return 0.25; case .rotate: return 0.9; default: return 0.7 }

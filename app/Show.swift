@@ -23,6 +23,11 @@ struct Item: Codable, Identifiable, Equatable {
     var herc = true
     var trans: Trans = .random
     var hold: Double = 2
+    /// v2, from a Playground box: its own text, direction, brightness, scroll speed factor (nil: the show's)
+    var text: String? = nil
+    var dir: Dir? = nil
+    var bright: Double? = nil
+    var speedK: Double? = nil
     var seed: Int { id.uuidString.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFFFF } }
     var figure: Figure? { Figures.byKey[fig] }
     var name: String { figure?.name ?? fig }
@@ -60,6 +65,14 @@ final class Show: ObservableObject {
     @Published var previewE16: [Px] = Array(repeating: .off, count: 16)
     @Published var previewHerc: Set<String> = []
     @Published var status = "Stopped"
+
+    // MARK: v2 the Playground (Playground.swift): the shows made of boxes and wires, kept in graphs.json
+    @Published var graphs: [Graph] = [] { didSet { saveGraphsSoon() } }
+    @Published var graphID: UUID? { didSet { d.set(graphID?.uuidString, forKey: "graphID") } }
+    private var run: (g: UUID, node: UUID, via: UUID?)?
+    private var branch: [UUID: Int] = [:]
+    private var graphSave: DispatchWorkItem?
+    static var graphsFile: URL { dir.appendingPathComponent("graphs.json") }
 
     private var order: [UUID] = []
     private var pos = 0
@@ -102,6 +115,9 @@ final class Show: ObservableObject {
         } else {
             items = Figures.all.map { Show.item($0) }
         }
+        if let data = try? Data(contentsOf: Show.graphsFile), let gs = try? JSONDecoder().decode([Graph].self, from: data) { graphs = gs }
+        if graphs.isEmpty { graphs = [Show.sampleGraph()] }
+        graphID = d.string(forKey: "graphID").flatMap(UUID.init(uuidString:)).flatMap { id in graphs.contains { $0.id == id } ? id : nil } ?? graphs.first?.id
         Owners.restoreAfterCrash()
         scanDevices()
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.scanDevices() }
@@ -127,7 +143,7 @@ final class Show: ObservableObject {
     func size(_ dv: Dev) -> (Int, Int) { dv == .e16 ? (4, 4) : (folded ? (4, 4) : (8, 2)) }
 
     /// The stage: with LINK the devices in their places (one canvas); without, the one device alone.
-    func stage(for only: Dev?) -> Stage {
+    func stage(for only: Dev?, _ it: Item? = nil) -> Stage {
         var rects: [Rect] = []
         let devs: [Dev] = only.map { [$0] } ?? activeDevices()
         for dv in devs {
@@ -139,7 +155,7 @@ final class Show: ObservableObject {
         let minX = rects.map { $0.x }.min()!, minY = rects.map { $0.y }.min()!
         rects = rects.map { Rect(dev: $0.dev, x: $0.x - minX, y: $0.y - minY, w: $0.w, h: $0.h) }
         let W = rects.map { $0.x + $0.w }.max()!, H = rects.map { $0.y + $0.h }.max()!
-        return Stage(width: W, height: H, rects: rects, dir: dir, speed: speed, text: text, hold: 2, folded: folded)
+        return Stage(width: W, height: H, rects: rects, dir: it?.dir ?? dir, speed: speed * (it?.speedK ?? 1), text: it?.text ?? text, hold: it?.hold ?? 2, folded: folded)
     }
 
     func activeDevices(_ it: Item? = nil) -> [Dev] {
@@ -197,7 +213,7 @@ final class Show: ObservableObject {
     // MARK: play
 
     func play(from id: UUID? = nil) {
-        solo = nil
+        solo = nil; run = nil
         order = items.filter { $0.on }.map { $0.id }
         if shuffle { order.shuffle() }
         guard !order.isEmpty else { status = "Nothing is checked"; return }
@@ -207,6 +223,7 @@ final class Show: ObservableObject {
 
     /// One item alone, looping, until STOP or PLAY (PLAY TEXT, the play button of a row, the API).
     func playSolo(_ it: Item) {
+        run = nil
         solo = it
         start()
     }
@@ -231,27 +248,53 @@ final class Show: ObservableObject {
         Show.note("PLAY " + (solo.map { "solo " + $0.name } ?? "playlist, \(order.count) items"))
     }
 
+    /// v2: a Playground show: from its START box (or the one given), along the wires; a wire back makes it a loop.
+    func playGraph(_ gid: UUID?, from node: UUID? = nil) {
+        guard let gid, let g = graphs.first(where: { $0.id == gid }), let first = node ?? g.start ?? g.nodes.first?.id else { status = "The show has no boxes"; return }
+        solo = nil; branch = [:]
+        let via = g.wires.first { $0.to == first && g.reach(from: first, to: $0.from) }
+        run = (gid, first, via?.id)
+        start()
+    }
+
     func stop() {
         timer?.invalidate(); timer = nil
-        playing = false; solo = nil; nowID = nil; nowName = ""; nowT = 0; nowLen = 0
+        playing = false; solo = nil; run = nil; nowID = nil; nowName = ""; nowT = 0; nowLen = 0
         releaseE16(); releaseHerc()
         status = "Stopped"
         Show.note("STOP")
     }
 
     func next() {
-        guard playing, solo == nil, !order.isEmpty else { return }
+        guard playing, solo == nil, run != nil || !order.isEmpty else { return }
         advance()
     }
 
     private func current() -> Item? {
         if let s = solo { return s }
+        if let r = run {
+            guard let g = graphs.first(where: { $0.id == r.g }), let n = g.node(r.node) else { return nil }
+            let w = r.via.flatMap { v in g.wires.first { $0.id == v } }
+            return Item(id: n.id, fig: n.fig, on: true, seconds: n.seconds, e16: n.e16, herc: n.herc, trans: w?.trans ?? .random, hold: n.hold,
+                        text: n.text, dir: n.dir, bright: n.brightness, speedK: w?.speed)
+        }
         guard !order.isEmpty else { return nil }
         let id = order[pos % order.count]
         return items.first { $0.id == id }
     }
 
     private func advance() {
+        if let r = run {
+            guard let g = graphs.first(where: { $0.id == r.g }) else { stop(); return }
+            let outs = g.wires.filter { $0.from == r.node }
+            // the end of a chain without a loop: the show is over
+            guard !outs.isEmpty else { stop(); status = "The show ended (no wire goes on; wire the last box back for a loop)"; return }
+            let k = branch[r.node, default: 0]; branch[r.node] = k + 1
+            let w = outs[k % outs.count]                     // several wires from one box: taken in turn
+            run = (r.g, w.to, w.id)
+            itemStart = Date()
+            return
+        }
         pos += 1
         if pos >= order.count {
             pos = 0
@@ -269,8 +312,8 @@ final class Show: ObservableObject {
 
     private func stageFor(_ it: Item) -> Stage {
         let devs = activeDevices(it)
-        if link && devs.count > 1 { return withHold(stage(for: nil), it) }
-        return withHold(stage(for: devs.first ?? .e16), it)
+        if link && devs.count > 1 { return withHold(stage(for: nil, it), it) }
+        return withHold(stage(for: devs.first ?? .e16, it), it)
     }
     private func withHold(_ s: Stage, _ it: Item) -> Stage {
         // the stage of this item: only its devices
@@ -283,8 +326,8 @@ final class Show: ObservableObject {
     private func tick() {
         tickN += 1
         guard playing, var it = current(), let f = it.figure else { return }
-        if solo == nil, !items.contains(where: { $0.id == it.id && $0.on }) { advance(); return }
-        if solo == nil, let fresh = items.first(where: { $0.id == it.id }) { it = fresh }
+        if solo == nil, run == nil, !items.contains(where: { $0.id == it.id && $0.on }) { advance(); return }
+        if solo == nil, run == nil, let fresh = items.first(where: { $0.id == it.id }) { it = fresh }
         var t = Date().timeIntervalSince(itemStart)
         let len = length(it)
         if t >= len {
@@ -303,8 +346,7 @@ final class Show: ObservableObject {
             for dv in devs { outs[dv] = o; stages[dv] = st }
         } else {
             for dv in devs {
-                let full = stage(for: dv)
-                let st = Stage(width: full.width, height: full.height, rects: full.rects, dir: dir, speed: speed, text: text, hold: it.hold, folded: folded)
+                let st = stage(for: dv, it)
                 outs[dv] = Figures.render(f, t: t, trans: it.trans, hold: it.hold, seed: it.seed, st: st); stages[dv] = st
             }
         }
@@ -322,7 +364,7 @@ final class Show: ObservableObject {
                 }
                 if let ol = o.oled { oledKey = o.oledKey; oled = ol }
             }
-            let k = max(0.02, min(1, brightness))
+            let k = max(0.02, min(1, brightness * (it.bright ?? 1)))
             rings = rings.map { Ring(r: Int((Double($0.r) * k).rounded()), g: Int((Double($0.g) * k).rounded()), b: Int((Double($0.b) * k).rounded()), amount: $0.amount) }
             if rings != lastRings || Date().timeIntervalSince(lastRingsAt) > 3 {
                 p.send(E16Message.rings(rings)); lastRings = rings; lastRingsAt = Date()
@@ -370,6 +412,51 @@ final class Show: ObservableObject {
     func remove(_ id: UUID) { items.removeAll { $0.id == id } }
     func add(_ f: Figure) { items.append(Show.item(f)) }
     func checkAll(_ on: Bool) { for i in items.indices { items[i].on = on } }
+
+    // MARK: v2 graphs
+
+    var graphIndex: Int? { graphs.firstIndex { $0.id == graphID } }
+    var graph: Graph? { graphIndex.map { graphs[$0] } }
+    var playingGraph: UUID? { run?.g }
+
+    private func saveGraphsSoon() {
+        graphSave?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let data = try? JSONEncoder().encode(self.graphs) { try? data.write(to: Show.graphsFile, options: .atomic) }
+        }
+        graphSave = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+    }
+
+    /// The first show: ALPHABET, then a HEART zooming, FIRE turning in, and back to the start (a loop).
+    static func sampleGraph() -> Graph {
+        let a = Node(fig: "alphabet", x: 220, y: 200), b = Node(fig: "picture-heart", x: 500, y: 200), c = Node(fig: "element-fire", x: 780, y: 200)
+        var g = Graph(name: "MY FIRST SHOW", nodes: [a, b, c])
+        g.wires = [Wire(from: a.id, to: b.id, trans: .zoomInOut), Wire(from: b.id, to: c.id, trans: .rotate), Wire(from: c.id, to: a.id, trans: .scroll)]
+        g.start = a.id
+        return g
+    }
+
+    /// The checked items of the playlist as a chain of boxes, the last wired back to the first.
+    @discardableResult
+    func graphFromPlaylist() -> UUID {
+        let its = items.filter { $0.on }
+        let f = DateFormatter(); f.dateFormat = "d.M. HH:mm"
+        var g = Graph(name: "FROM THE PLAYLIST " + f.string(from: Date()))
+        for (i, it) in its.enumerated() {
+            let row = i / 6, col = row % 2 == 0 ? i % 6 : 5 - i % 6     // a snake, so the wires stay short
+            g.nodes.append(Node(fig: it.fig, x: Double(200 + col * 230), y: Double(160 + row * 130), seconds: it.seconds, hold: it.hold,
+                                e16: it.e16, herc: it.herc))
+        }
+        for i in 0..<g.nodes.count where g.nodes.count > 1 {
+            let j = (i + 1) % g.nodes.count
+            g.wires.append(Wire(from: g.nodes[i].id, to: g.nodes[j].id, trans: its[j].trans))
+        }
+        g.start = g.nodes.first?.id
+        graphs.append(g); graphID = g.id
+        return g.id
+    }
 }
 
 // MARK: the other two drivers of the E16

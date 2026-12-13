@@ -5,6 +5,7 @@ import AppKit
 
 struct MainView: View {
     @EnvironmentObject var show: Show
+    @AppStorage("tab") var tab = "playlist"
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
@@ -13,11 +14,15 @@ struct MainView: View {
                 VStack(spacing: 0) {
                     TextCard()
                     Divider().overlay(K.line)
-                    PlaylistView()
+                    Picker("", selection: $tab) { Text("PLAYLIST").tag("playlist"); Text("PLAYGROUND").tag("playground") }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 300).padding(.vertical, 8)
+                    if tab == "playground" { PlaygroundView() } else { PlaylistView() }
                 }
                 .frame(maxWidth: .infinity)
-                Divider().overlay(K.line)
-                SidePanel().frame(width: 410)
+                if tab != "playground" {
+                    Divider().overlay(K.line)
+                    SidePanel().frame(width: 410)
+                }
             }
         }
         .background(K.bg)
@@ -29,9 +34,14 @@ struct MainView: View {
 
 struct TopBar: View {
     @EnvironmentObject var show: Show
+    @AppStorage("tab") var tab = "playlist"
     var body: some View {
         HStack(spacing: 14) {
-            Button { show.play(); UserDefaults.standard.set(true, forKey: "wasPlaying") } label: {
+            Button {
+                // in the Playground: the show on the canvas, from the selected box's START
+                if tab == "playground" { show.playGraph(show.graphID) } else { show.play() }
+                UserDefaults.standard.set(true, forKey: "wasPlaying")
+            } label: {
                 Label("PLAY", systemImage: "play.fill").font(.system(size: 15, weight: .bold)).frame(width: 96, height: 30)
             }
             .buttonStyle(.borderedProminent).tint(K.go)
@@ -96,6 +106,7 @@ struct TextCard: View {
 
 struct PlaylistView: View {
     @EnvironmentObject var show: Show
+    @AppStorage("tab") var tab = "playlist"
     var groups: [String] { var seen: [String] = []; for f in Figures.all where !seen.contains(f.group) { seen.append(f.group) }; return seen }
     var body: some View {
         VStack(spacing: 0) {
@@ -104,6 +115,8 @@ struct PlaylistView: View {
                 Text("\(show.items.filter { $0.on }.count) of \(show.items.count) checked · drag to reorder · right click: duplicate, remove")
                     .font(.system(size: 11)).foregroundColor(K.dim)
                 Spacer()
+                Button("TO PLAYGROUND") { show.graphFromPlaylist(); tab = "playground" }.controlSize(.small)
+                    .help("The checked items as a chain of boxes in the Playground, the last wired back to the first")
                 Button("CHECK ALL") { show.checkAll(true) }.controlSize(.small)
                 Button("UNCHECK ALL") { show.checkAll(false) }.controlSize(.small)
                 Menu("ADD FIGURE") {

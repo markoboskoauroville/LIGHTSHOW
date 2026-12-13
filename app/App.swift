@@ -6,7 +6,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 1
+let VERSION = 2
 let APP_NAME = "LightShow Light Playground (Mantra)"
 
 @main
@@ -16,7 +16,7 @@ struct LightShowApp: App {
         WindowGroup("LightShow Light Playground · v\(VERSION)") {
             MainView().environmentObject(Show.shared).frame(minWidth: 1060, minHeight: 700)
         }
-        .defaultSize(width: 1200, height: 840)
+        .defaultSize(width: 1320, height: 860)
     }
 }
 

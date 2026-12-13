@@ -110,6 +110,9 @@ final class Api {
                 "POST /text": "{text: '...'} the text scrolls across the devices, looping",
                 "POST /settings": "{speed?, shuffle?, link?, direction?: LEFT|RIGHT|UP|DOWN, e16?, hercules?, folded?, brightness?, e16_place?: {x,y}, hercules_place?: {x,y}}",
                 "POST /check": "{figure: key | all: true|false, checked: bool}",
+                "GET /graphs": "the Playground shows (boxes, wires, loop)",
+                "POST /graph": "{name?} play a Playground show from its START (no name: the selected one)",
+                "POST /graph/from-playlist": "the checked playlist items as a new Playground show",
             ]])
         case ("GET", "/status"): return json(status())
         case ("GET", "/figures"): return json(["ok": true, "figures": Figures.all.map { ["key": $0.key, "name": $0.name, "group": $0.group, "transitions": $0.takesTrans] as [String: Any] }])
@@ -132,6 +135,18 @@ final class Api {
             if let sec = (r.body["seconds"] as? NSNumber)?.doubleValue { it.seconds = sec }
             s.playSolo(it)
             return json(status())
+        case ("GET", "/graphs"):
+            return json(["ok": true, "selected": s.graphID?.uuidString ?? "", "graphs": s.graphs.map { g in
+                ["id": g.id.uuidString, "name": g.name, "boxes": g.nodes.map { $0.figure?.name ?? $0.fig }, "wires": g.wires.count, "loop": !g.loopWires().isEmpty] as [String: Any] }])
+        case ("POST", "/graph"):
+            let n = (r.body["name"] as? String ?? "").uppercased()
+            guard let g = n.isEmpty ? s.graph : s.graphs.first(where: { $0.name.uppercased() == n || $0.id.uuidString == n }) else { return fail("no such show; GET /graphs") }
+            s.graphID = g.id
+            s.playGraph(g.id)
+            return json(status())
+        case ("POST", "/graph/from-playlist"):
+            let id = s.graphFromPlaylist()
+            return json(["ok": true, "id": id.uuidString])
         case ("POST", "/text"):
             s.playText(r.body["text"] as? String ?? "")
             return json(status())
