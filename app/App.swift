@@ -6,7 +6,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 2
+let VERSION = 3
 let APP_NAME = "LightShow Light Playground (Mantra)"
 
 @main

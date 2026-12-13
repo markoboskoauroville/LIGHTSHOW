@@ -256,9 +256,9 @@ struct PGCanvas: View {
     var body: some View {
         let g = show.graph ?? Graph(name: "")
         let zoom = CGFloat(g.zoom)
-        ZStack(alignment: .topLeading) {
-            // the empty canvas: drag pans, click deselects, pinch zooms
-            Rectangle().fill(K.well)
+        // the empty canvas: drag pans, click deselects, pinch zooms; the world (boxes, wires) lies over it as an overlay, so
+        // its 5000 x 3500 never sizes the window (v2 measured: a ZStack let it fill the whole screen)
+        Rectangle().fill(K.well)
                 .overlay(GridLines(zoom: zoom, pan: CGPoint(x: g.panX, y: g.panY)))
                 .contentShape(Rectangle())
                 .onTapGesture { ui.selected = []; ui.wire = nil }
@@ -277,14 +277,18 @@ struct PGCanvas: View {
                         show.graphs[i].zoom = min(1.6, max(0.35, ui.zoomStart! * Double(m)))
                     }
                     .onEnded { _ in ui.zoomStart = nil })
-            world(g)
-                .scaleEffect(zoom, anchor: .topLeading)
-                .offset(x: CGFloat(g.panX), y: CGFloat(g.panY))
-            if g.nodes.isEmpty {
-                Text("Drag figures here from the library on the left").font(.system(size: 13)).foregroundColor(K.dim).padding(30)
+            .overlay(alignment: .topLeading) {
+                world(g)
+                    .scaleEffect(zoom, anchor: .topLeading)
+                    .offset(x: CGFloat(g.panX), y: CGFloat(g.panY))
             }
-        }
-        .clipped()
+            .overlay(alignment: .topLeading) {
+                if g.nodes.isEmpty {
+                    Text("Drag figures here from the library on the left").font(.system(size: 13)).foregroundColor(K.dim).padding(30).allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         .contentShape(Rectangle())
         .onDrop(of: [UTType.plainText], isTargeted: nil) { providers, loc in
             guard let p = providers.first else { return false }
